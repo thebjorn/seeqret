@@ -7,6 +7,14 @@ API changes to seeqret. Use this to synchronize with
 
 - `seeqret push vercel` and `seeqret verify vercel` accept
   `--target release` (alias `rc`), the Vercel custom environment.
+- `seeqret add text NAME` reads the value from stdin when it is piped or
+  redirected (`Get-Clipboard | seeqret add text NAME`,
+  `seeqret add text NAME < codes.txt`). CRLF and CR line endings are
+  stored as LF; an empty value is refused.
+- `seeqret add text` typed at the terminal: Enter now keeps the line
+  break (it used to be dropped, joining all lines), Ctrl-D saves on
+  Unix (it used to abort with nothing saved), Ctrl-Z works too, and
+  Backspace erases within the line.
 
 ## 2.0.4
 

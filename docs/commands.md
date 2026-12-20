@@ -47,6 +47,35 @@ default. Pass `--force` to overwrite the existing value in place:
 $❱ seeqret add key NAME "NEW_VALUE" --app myapp --env dev --force
 ```
 
+## ``seeqret add text``
+
+Adds a multi-line value, such as recovery codes. The value is not given
+on the command line, which keeps it out of shell history.
+
+Pipe or redirect the value in:
+
+```bash
+# PowerShell: from the clipboard
+PS> Get-Clipboard | seeqret add text RECOVERY_CODES --app github --env prod
+
+# cmd.exe: from a file, or from the clipboard through PowerShell
+C:\> seeqret add text RECOVERY_CODES --app github --env prod < codes.txt
+C:\> powershell -NoProfile -Command Get-Clipboard | seeqret add text RECOVERY_CODES --app github --env prod
+
+# bash/zsh
+$❱ seeqret add text RECOVERY_CODES --app github --env prod < codes.txt
+$❱ pbpaste | seeqret add text RECOVERY_CODES      # macOS
+```
+
+Without piped input, seeqret asks for the value: type or paste it, then
+press Ctrl-D or Ctrl-Z (either works on every platform). Backspace
+erases within the current line.
+
+Line endings are stored as LF (`\n`), whatever the source used. A final
+line break from the source is kept, and an empty value is refused.
+`--app` and `--env` default to `"*"`, and adding a key that already
+exists fails.
+
 ## `seeqret list [FILTERSPEC]`
 
 List the contents of the vault, optionally only the secrets matching

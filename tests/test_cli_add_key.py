@@ -2,6 +2,7 @@ from click.testing import CliRunner
 
 from seeqret.db_utils import debug_fetch_users, debug_secrets
 from seeqret.main import cli, user, users, init, list, get
+from seeqret import cli_group_add
 from seeqret.cli_group_add import key, text as add_text
 from seeqret.storage.get_secret import get_secret
 from tests.clirunner_utils import print_result
@@ -119,16 +120,42 @@ def test_add_key_force_overwrites_existing():
             assert get_secret('FOO', 'myapp', 'dev').value == 'NEW_VALUE'
 
 
+def _init_vault(runner):
+    result = runner.invoke(init, [
+        '.',
+        '--user=test',
+        '--email=test@example.com',
+    ])
+    if result.exit_code != 0: print_result(result)
+    assert result.exit_code == 0
+
+
+def _typed_keys(monkeypatch, keys):
+    """Make add text think it reads from a terminal, where click.getchar
+       returns one item of `keys` per call. An exception class in `keys`
+       is raised instead (click raises EOFError for Ctrl-D on Unix).
+    """
+    pending = iter(keys)
+
+    def fake_getchar(echo=False):
+        key = next(pending)
+        if isinstance(key, type) and issubclass(key, BaseException):
+            raise key()
+        return key
+
+    monkeypatch.setattr(cli_group_add, '_stdin_is_tty', lambda: True)
+    monkeypatch.setattr(cli_group_add.click, 'getchar', fake_getchar)
+
+
+def _stored_value(name):
+    with seeqret_dir():
+        return get_secret(name, 'myapp', 'dev').value
+
+
 def test_add_text():
     runner = CliRunner(env=dict(TESTING="TRUE"))
     with runner.isolated_filesystem():
-        result = runner.invoke(init, [
-            '.',
-            '--user=test',
-            '--email=test@example.com',
-        ])
-        if result.exit_code != 0: print_result(result)
-        assert result.exit_code == 0
+        _init_vault(runner)
 
         text_input = '1234567890\n1234567890\n1234567890\n'
 
@@ -136,7 +163,7 @@ def test_add_text():
             'FOO',
             '--app=myapp',
             '--env=dev'
-        ], input=text_input + '\x04')  # add EOF
+        ], input=text_input)
         if result.exit_code != 0: print_result(result)
         assert result.exit_code == 0
 
@@ -144,6 +171,85 @@ def test_add_text():
         if result.exit_code != 0: print_result(result)
         assert result.exit_code == 0
         assert result.output == text_input + '\n'
+
+
+def test_add_text_piped_crlf_is_normalized():
+    # PowerShell (Get-Clipboard | seeqret add text ...) and `type file |`
+    # in cmd.exe send CRLF line endings.
+    runner = CliRunner(env=dict(TESTING="TRUE"))
+    with runner.isolated_filesystem():
+        _init_vault(runner)
+
+        result = runner.invoke(add_text, [
+            'CODES', '--app=myapp', '--env=dev',
+        ], input='aaaa-1111\r\nbbbb-2222\r\n')
+        if result.exit_code != 0: print_result(result)
+        assert result.exit_code == 0
+        assert _stored_value('CODES') == 'aaaa-1111\nbbbb-2222\n'
+
+
+def test_add_text_typed_enter_keeps_line_breaks(monkeypatch):
+    # The Enter key sends '\r' (msvcrt on Windows, raw mode on Unix).
+    runner = CliRunner(env=dict(TESTING="TRUE"))
+    with runner.isolated_filesystem():
+        _init_vault(runner)
+        _typed_keys(monkeypatch, [
+            'a', 'b', '\r', 'c', 'd', '\r', '\x04',
+        ])
+
+        result = runner.invoke(add_text, [
+            'CODES', '--app=myapp', '--env=dev',
+        ])
+        if result.exit_code != 0: print_result(result)
+        assert result.exit_code == 0
+        assert _stored_value('CODES') == 'ab\ncd\n'
+
+
+def test_add_text_unix_ctrl_d_saves(monkeypatch):
+    # On Unix click.getchar raises EOFError for Ctrl-D, which used to
+    # abort the command without saving.
+    runner = CliRunner(env=dict(TESTING="TRUE"))
+    with runner.isolated_filesystem():
+        _init_vault(runner)
+        _typed_keys(monkeypatch, ['x', '\r', 'y', EOFError])
+
+        result = runner.invoke(add_text, [
+            'CODES', '--app=myapp', '--env=dev',
+        ])
+        if result.exit_code != 0: print_result(result)
+        assert result.exit_code == 0
+        assert _stored_value('CODES') == 'x\ny'
+
+
+def test_add_text_pasted_chunk_with_backspace(monkeypatch):
+    # On Unix a paste arrives as one multi-character chunk, and Ctrl-Z
+    # (\x1a) ends input like Ctrl-D.
+    runner = CliRunner(env=dict(TESTING="TRUE"))
+    with runner.isolated_filesystem():
+        _init_vault(runner)
+        _typed_keys(monkeypatch, [
+            'one\rtwo\r', 'thrX', '\x7f', 'ee', '\x1a',
+        ])
+
+        result = runner.invoke(add_text, [
+            'CODES', '--app=myapp', '--env=dev',
+        ])
+        if result.exit_code != 0: print_result(result)
+        assert result.exit_code == 0
+        assert _stored_value('CODES') == 'one\ntwo\nthree'
+
+
+def test_add_text_empty_value_fails():
+    runner = CliRunner(env=dict(TESTING="TRUE"))
+    with runner.isolated_filesystem():
+        _init_vault(runner)
+
+        result = runner.invoke(add_text, [
+            'CODES', '--app=myapp', '--env=dev',
+        ], input='')
+        assert result.exit_code != 0
+        assert 'empty' in result.output
+        assert len(debug_secrets()) == 0
 
 
 # def test_add_file():

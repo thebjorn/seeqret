@@ -7,6 +7,74 @@ from .storage.sqlite_storage import SqliteStorage
 from .run_utils import seeqret_dir
 
 
+EOF_KEYS = ('\x04', '\x1a')    # Ctrl-D, Ctrl-Z
+BACKSPACE_KEYS = ('\x08', '\x7f')
+
+
+def _stdin_is_tty() -> bool:
+    """True when stdin is a terminal (the user types or pastes the value),
+       False when the value is piped or redirected in.
+    """
+    return click.get_text_stream('stdin').isatty()
+
+
+def _normalize_newlines(text: str) -> str:
+    """Convert CRLF and lone CR line endings to LF.
+    """
+    return text.replace('\r\n', '\n').replace('\r', '\n')
+
+
+def _is_special_key(key: str) -> bool:
+    """Arrow keys, function keys etc. (Windows: \\x00/\\xe0 prefix,
+       Unix: escape sequence). They are not part of the value.
+    """
+    if len(key) == 2 and key[0] in ('\x00', '\xe0'):
+        return True
+    return key.startswith('\x1b')
+
+
+def _read_typed_text() -> str:
+    """Read a multi-line value key by key from the terminal until Ctrl-D
+       or Ctrl-Z.
+
+       Enter sends '\\r' (msvcrt on Windows, raw mode on Unix), so line
+       endings are normalized. On Unix click.getchar raises EOFError for
+       Ctrl-D and returns a whole pasted chunk in one call.
+    """
+    value = []
+    while True:
+        try:
+            key = click.getchar(echo=False)
+        except EOFError:
+            break
+
+        if _is_special_key(key):
+            continue
+
+        at_eof = False
+        for eof_key in EOF_KEYS:
+            if eof_key in key:
+                key = key[:key.index(eof_key)]
+                at_eof = True
+
+        for ch in _normalize_newlines(key):
+            if ch in BACKSPACE_KEYS:
+                # only erase within the current line, the terminal
+                # can't move the cursor back up
+                if value and value[-1] != '\n':
+                    value.pop()
+                    click.echo('\b \b', nl=False)
+                continue
+            value.append(ch)
+            click.echo(ch, nl=False)
+
+        if at_eof:
+            break
+
+    click.echo()
+    return ''.join(value)
+
+
 @click.command()
 @click.pass_context
 @click.argument('name')
@@ -16,7 +84,15 @@ from .run_utils import seeqret_dir
               help='The env(ironment) to add the secret to (e.g. dev/prod)')
 def text(ctx, name: str, app: str | None = None, env: str | None = None):  # noqa: F811
     """Add a new multi-line secret with key NAME, eg recovery codes.
-       You will need to enter the secret value interactively.
+
+       Pipe or redirect the value in (line endings are normalized to LF):
+
+       \b
+         Get-Clipboard | seeqret add text NAME     (PowerShell)
+         seeqret add text NAME < codes.txt         (cmd.exe, bash)
+
+       Without piped input, type or paste the value and finish with
+       Ctrl-D or Ctrl-Z.
     """
     with seeqret_dir():
         storage = SqliteStorage()
@@ -27,19 +103,23 @@ def text(ctx, name: str, app: str | None = None, env: str | None = None):  # noq
                 f'Secret {", ".join(s.key for s in secrets)} already exists!',
                 fg='red'
             ))
-        click.secho(f"Enter the secret value for {name} in {app}:{env}. ", fg='blue')
-        click.secho("Enter EOF (Ctrl-D) when done.", fg='blue')
-        value = ''
-        while True:
-            ch = click.getchar(echo=True)
-            if ch == '\x04':
-                break
-            if ch == '\r':
-                ch = ''
-            if ch == '\n':
-                print()
-            # sys.stdout.write(ch)
-            value += ch
+
+        if _stdin_is_tty():
+            click.secho(
+                f'Enter the secret value for {name} in {app}:{env}.',
+                fg='blue'
+            )
+            click.secho('Finish with Ctrl-D or Ctrl-Z.', fg='blue')
+            value = _read_typed_text()
+        else:
+            value = _normalize_newlines(
+                click.get_text_stream('stdin').read()
+            )
+
+        if not value.strip():
+            ctx.fail(click.style(
+                f'The value is empty, {name} was not added.', fg='red'
+            ))
 
         secret = Secret(
             app=app or '*',
