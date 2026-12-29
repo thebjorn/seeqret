@@ -3,7 +3,7 @@
 API changes to seeqret. Use this to synchronize with
 [jseeqret](https://github.com/thebjorn/jseeqret).
 
-## Unreleased
+## 2.0.6
 
 - `seeqret push vercel` and `seeqret verify vercel` accept
   `--target release` (alias `rc`), the Vercel custom environment.
