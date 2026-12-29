@@ -4,7 +4,7 @@ Safely transferring code secrets.
 
 import setuptools
 
-version = '2.0.5'
+version = '2.0.6'
 
 setuptools.setup(
     name='seeqret',
