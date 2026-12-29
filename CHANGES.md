@@ -15,6 +15,12 @@ API changes to seeqret. Use this to synchronize with
   break (it used to be dropped, joining all lines), Ctrl-D saves on
   Unix (it used to abort with nothing saved), Ctrl-Z works too, and
   Backspace erases within the line.
+- `seeqret add key NAME` without a VALUE reads it from stdin when piped or
+  redirected, and otherwise prompts for it with hidden input. One final
+  line break is removed from piped input, CRLF and CR are stored as LF,
+  and an empty value is refused. `seeqret add key NAME VALUE` still works.
+- `seeqret add key` no longer prints the secret value, and its success
+  message shows the key name (it used to show `<Command key>`).
 
 ## 2.0.4
 

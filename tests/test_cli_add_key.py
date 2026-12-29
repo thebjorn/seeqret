@@ -152,6 +152,70 @@ def _stored_value(name):
         return get_secret(name, 'myapp', 'dev').value
 
 
+def test_add_key_piped_value():
+    runner = CliRunner(env=dict(TESTING="TRUE"))
+    with runner.isolated_filesystem():
+        _init_vault(runner)
+
+        # only the final line break is removed
+        for piped, stored in [
+            ('s3cret', 's3cret'),
+            ('s3cret\r\n', 's3cret'),
+            (' a\r\nb \n\n', ' a\nb \n'),
+        ]:
+            result = runner.invoke(key, [
+                'FOO', '--app=myapp', '--env=dev', '--force',
+            ], input=piped)
+            if result.exit_code != 0: print_result(result)
+            assert result.exit_code == 0
+            assert 's3cret' not in result.output
+            assert _stored_value('FOO') == stored
+
+
+def test_add_key_argument_wins_over_stdin():
+    runner = CliRunner(env=dict(TESTING="TRUE"))
+    with runner.isolated_filesystem():
+        _init_vault(runner)
+
+        result = runner.invoke(key, [
+            'FOO', 'BAR', '--app=myapp', '--env=dev',
+        ], input='ignored\n')
+        if result.exit_code != 0: print_result(result)
+        assert result.exit_code == 0
+        assert 'BAR' not in result.output
+        assert 'myapp:dev[FOO]' in result.output
+        assert _stored_value('FOO') == 'BAR'
+
+
+def test_add_key_prompts_at_terminal(monkeypatch):
+    monkeypatch.setattr(cli_group_add, '_stdin_is_tty', lambda: True)
+    runner = CliRunner(env=dict(TESTING="TRUE"))
+    with runner.isolated_filesystem():
+        _init_vault(runner)
+
+        result = runner.invoke(key, [
+            'FOO', '--app=myapp', '--env=dev',
+        ], input='s3cret\n')
+        if result.exit_code != 0: print_result(result)
+        assert result.exit_code == 0
+        assert 'Value for FOO' in result.output
+        assert 's3cret' not in result.output
+        assert _stored_value('FOO') == 's3cret'
+
+
+def test_add_key_empty_stdin_fails():
+    runner = CliRunner(env=dict(TESTING="TRUE"))
+    with runner.isolated_filesystem():
+        _init_vault(runner)
+
+        result = runner.invoke(key, [
+            'FOO', '--app=myapp', '--env=dev',
+        ], input='\n')
+        assert result.exit_code != 0
+        assert 'empty' in result.output
+        assert len(debug_secrets()) == 0
+
+
 def test_add_text():
     runner = CliRunner(env=dict(TESTING="TRUE"))
     with runner.isolated_filesystem():

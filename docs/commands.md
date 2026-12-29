@@ -47,6 +47,21 @@ default. Pass `--force` to overwrite the existing value in place:
 $❱ seeqret add key NAME "NEW_VALUE" --app myapp --env dev --force
 ```
 
+Leave out the value to keep it out of shell history. It is then read from
+stdin when piped or redirected:
+
+```bash
+# PowerShell: from the clipboard
+PS> Get-Clipboard | seeqret add key NAME --app myapp --env dev
+
+# cmd.exe, bash/zsh: from a file
+$❱ seeqret add key NAME --app myapp --env dev < secret.txt
+```
+
+Without piped input, seeqret prompts for the value and doesn't show what
+you type. One final line break is removed from piped input, other line
+endings are stored as LF (`\n`), and an empty value is refused.
+
 ## ``seeqret add text``
 
 Adds a multi-line value, such as recovery codes. The value is not given

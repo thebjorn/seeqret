@@ -75,6 +75,20 @@ def _read_typed_text() -> str:
     return ''.join(value)
 
 
+def _read_key_value(name: str) -> str:
+    """Read the value for `add key` from stdin.
+
+       Piped input loses one final line break (echo and Get-Clipboard add
+       it, it is not part of the secret). At a terminal the user gets a
+       prompt that doesn't show what is typed.
+    """
+    if _stdin_is_tty():
+        return click.prompt(f'Value for {name}', hide_input=True)
+
+    value = _normalize_newlines(click.get_text_stream('stdin').read())
+    return value.removesuffix('\n')
+
+
 @click.command()
 @click.pass_context
 @click.argument('name')
@@ -136,19 +150,27 @@ def text(ctx, name: str, app: str | None = None, env: str | None = None):  # noq
 @click.command()
 @click.pass_context
 @click.argument('name')
-@click.argument('value')
+@click.argument('value', required=False)
 @click.option('--app', default='*', show_default=True,
               help='The app to add the secret to')
 @click.option('--env', default='*', show_default=True,
               help='The env(ironment) to add the secret to (e.g. dev/prod)')
 @click.option('--force', is_flag=True, default=False,
               help='Overwrite the value if the key already exists')
-def key(ctx, name: str, value: str, app: str | None = None,
+def key(ctx, name: str, value: str | None = None, app: str | None = None,
         env: str | None = None, force: bool = False):  # noqa: F811
     """Add a new NAME -> VALUE mapping.
 
        You can (should) specify the app and environment properties when adding
        a new mapping.
+
+       Leave out VALUE to keep it out of the shell history. It is then read
+       from stdin when piped or redirected (one final line break is
+       removed), otherwise you are prompted for it:
+
+       \b
+         Get-Clipboard | seeqret add key NAME      (PowerShell)
+         seeqret add key NAME < secret.txt         (cmd.exe, bash)
     """
     if (':' in name
             or (isinstance(app, str) and ':' in app)
@@ -158,8 +180,16 @@ def key(ctx, name: str, value: str, app: str | None = None,
             'Colon `:` is not valid in key, app, or env', fg='red'
         ))
 
+    if value is None:
+        value = _read_key_value(name)
+
+        if not value.strip():
+            ctx.fail(click.style(
+                f'The value is empty, {name} was not added.', fg='red'
+            ))
+
     click.secho(
-        f'Adding a new key: {name}, value: {value}, app: {app}, env: {env}',
+        f'Adding a new key: {name}, app: {app}, env: {env}',
         fg='blue'
     )
 
@@ -188,11 +218,11 @@ def key(ctx, name: str, value: str, app: str | None = None,
         secrets = storage.fetch_secrets(app=app, env=env, key=name)
         if secrets:
             click.secho(
-                f'..successfully added: {app}:{env}[{key}]', fg='green'
+                f'..successfully added: {app}:{env}[{name}]', fg='green'
             )
         else:
             ctx.fail(click.style(
-                f'Error: {app}:{env}[{key}] not written to database', fg='red'
+                f'Error: {app}:{env}[{name}] not written to database', fg='red'
             ))
 
 

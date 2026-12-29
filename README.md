@@ -163,7 +163,7 @@ See the filter docs for more info (https://thebjorn.github.io/seeqret/filter-str
 
 ```bash
 ❱ seeqret add key FOO bar --env dev                                               
-Adding a new key: FOO, value: bar, app: *, env: dev
+Adding a new key: FOO, app: *, env: dev
 ❱ cat env.template                                                                
 # all FOO* keys from the dev environment
 :dev:FOO*
