@@ -4,7 +4,6 @@ from click.testing import CliRunner
 
 from seeqret.main import init
 from seeqret.models import User
-from seeqret.run_utils import current_user
 from seeqret.storage.sqlite_storage import SqliteStorage
 from seeqret.seeqret_transfer import (
     ambiguous_user_error, resolve_user, unknown_user_error,
@@ -18,10 +17,11 @@ import pytest
 PUBKEY = 'MBiGKmtpckXspJkmijIPXd8GrIAgAdLOoM4pZNOyDzw='
 
 
-def _init_vault(runner):
+def _init_vault(runner: CliRunner) -> None:
+    # The account running the tests may itself be named bjorn.
     result = runner.invoke(init, [
         '.',
-        '--user=' + current_user(),
+        '--user=fixture-owner',
         '--email=test@example.com',
     ])
     if result.exit_code != 0:  print_result(result)
