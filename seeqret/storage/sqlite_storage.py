@@ -2,15 +2,25 @@ import os
 import re
 import sqlite3
 import time
-from contextlib import contextmanager
-
-from ..run_utils import get_seeqret_dir
-
-from ..models import User, Secret, Remote
-from .storage import Storage
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from logging import getLogger
+from pathlib import Path
+
+from ..lifecycle.deadlines import as_utc, parse_instant, validate_policy
+from ..migrations.utils import current_version, table_exists
+from ..models import User, Secret, Remote
+from ..run_utils import get_seeqret_dir
+from ..seeqrypt.aes_fernet import encrypt_string
+from ..seeqrypt.utils import load_symetric_key
+from .storage import Storage
 
 logger = getLogger(__name__)
+
+
+class UpgradeRequired(RuntimeError):
+    """The vault needs a schema upgrade before this write.
+    """
 
 
 def one_line(txt):
@@ -42,14 +52,15 @@ class SqliteStorage(Storage):
         return os.path.join(get_seeqret_dir(), self.fname)
 
     @contextmanager
-    def connection(self):
-        path = os.path.join(get_seeqret_dir(), self.fname)
+    def connection(self, *, mode: str | None = None) -> Iterator[sqlite3.Connection]:
+        """Open a transaction, optionally requiring an existing database.
+        """
+        path = self.storage_location()
         logger.debug('Connecting to SQLite: %s', path)
-        # print('Connecting to SQLite: %s' % path)
-        cn = sqlite3.connect(path)
-        with cn:
+        if mode is not None:
+            path = f'{Path(path).resolve().as_uri()}?mode={mode}'
+        with closing(sqlite3.connect(path, uri=mode is not None)) as cn, cn:
             yield cn
-        cn.close()
         logger.debug('Closed connection to SQLite: %s', path)
 
     def _where_field(self, field: str, value: str) -> tuple[str, list]:
@@ -210,7 +221,7 @@ class SqliteStorage(Storage):
            that username exists.
         """
         logger.debug('fetch_user: %s', username)
-        with self.connection() as cn:
+        with self.connection(mode='ro') as cn:
             cols = self._user_cols(cn)
             rec = cn.execute(f"""
                 select {cols}
@@ -265,7 +276,7 @@ class SqliteStorage(Storage):
            Callers are responsible for Fernet-unwrapping the
            returned value. Returns ``None`` when no row exists.
         """
-        with self.connection() as cn:
+        with self.connection(mode='ro') as cn:
             rec = cn.execute(
                 "select encrypted_value from kv where key = ?",
                 (key,),
@@ -405,6 +416,111 @@ class SqliteStorage(Storage):
             )
             cn.commit()
             return cur.rowcount
+
+    # ---- Local lifecycle metadata -----------------------------------
+
+    _SECRET_DATES = ('expires_at', 'rotated_at')
+    _LIFECYCLE_FIELDS = (
+        'owner', 'provider', 'rotate_before_days', 'rotate_every_days',
+        'issued_at', 'expiry_kind', 'expiry_source',
+    )
+    _ENCRYPTED_FIELDS = ('resource', 'token_id')
+    _LIFECYCLE_QUERY = """
+        select s.app, s.env, s.key, s.expires_at, s.rotated_at,
+               l.owner, l.provider, l.rotate_before_days, l.rotate_every_days,
+               l.issued_at, coalesce(l.expiry_kind, 'unknown') as expiry_kind,
+               l.expiry_source, l.revision
+        from secrets s left join secret_lifecycle l on l.secret_id = s.id
+    """
+
+    @staticmethod
+    def _has_lifecycle(cn: sqlite3.Connection) -> bool:
+        if table_exists(cn, 'secret_lifecycle'):
+            return True
+        if current_version(cn) >= 8:
+            raise sqlite3.DatabaseError('Missing lifecycle metadata table.')
+        return False
+
+    def fetch_lifecycle(self) -> list[dict]:
+        """Read only the public metadata needed for an offline report.
+
+           A vault predating migration 008 has no tracked secrets.
+        """
+        with self.connection(mode='ro') as cn:
+            cn.row_factory = sqlite3.Row
+            if not self._has_lifecycle(cn):
+                empty = dict.fromkeys(self._SECRET_DATES + self._LIFECYCLE_FIELDS)
+                empty.update(tracked=False, expiry_kind='unknown', revision=None)
+                rows = cn.execute('select app, env, key from secrets')
+                return [dict(row, **empty) for row in rows]
+
+            rows = cn.execute(self._LIFECYCLE_QUERY)
+            return [dict(row, tracked=row['revision'] is not None) for row in rows]
+
+    def track_secret(self, app: str, env: str, key: str, **changes: str | int | None) -> None:
+        """Patch metadata for exactly one secret without reading its value.
+
+           Omitted fields are unchanged. Pass None to clear a nullable field.
+           Provider identifiers are encrypted independently so correcting one
+           requires no decryption of the other.
+        """
+        if any(not part.strip() or re.search(r'[:*?,\[\]]', part)
+               for part in (app, env, key)):
+            raise ValueError('Expected an exact app:env:key without wildcards or lists.')
+        fields = self._LIFECYCLE_FIELDS + self._ENCRYPTED_FIELDS
+        if changes.keys() - set(self._SECRET_DATES + fields):
+            raise ValueError('Unknown lifecycle field.')
+
+        for field in (*self._SECRET_DATES, 'issued_at'):
+            if changes.get(field) is not None:
+                try:
+                    changes[field] = as_utc(parse_instant(str(changes[field])))
+                except (ValueError, OverflowError) as exc:
+                    raise ValueError(f'Invalid {field}. Use a date or zoned timestamp.') from exc
+
+        with self.connection(mode='rw') as cn:
+            # Serialize the lookup and both writes with other vault writers.
+            cn.execute('begin immediate')
+            if not self._has_lifecycle(cn):
+                raise UpgradeRequired('Run `seeqret upgrade` before tracking secrets.')
+            ids = cn.execute("""
+                select id from secrets where app = ? and env = ? and key = ?
+            """, (app, env, key)).fetchall()
+            if len(ids) != 1:
+                raise ValueError(f'Expected one secret for {app}:{env}:{key}, found {len(ids)}.')
+            secret_id = ids[0][0]
+            cn.execute("""
+                insert into secret_lifecycle (secret_id) values (?)
+                on conflict(secret_id) do nothing
+            """, (secret_id,))
+            patch: dict[str, str | int | bytes | None] = {**changes}
+            private = [k for k in self._ENCRYPTED_FIELDS if patch.get(k) is not None]
+            if private:
+                keyfile = Path(self.storage_location()).with_name('seeqret.key')
+                try:
+                    cipher = load_symetric_key(keyfile)
+                except ValueError as exc:
+                    raise OSError('Invalid vault key.') from exc
+                for name in private:
+                    patch[name] = encrypt_string(cipher, str(patch[name]).encode())
+
+            # Only names from the fixed field lists enter SQL.
+            for table, pk, columns in (
+                ('secrets', 'id', self._SECRET_DATES),
+                ('secret_lifecycle', 'secret_id', fields),
+            ):
+                names = [name for name in columns if name in patch]
+                if names:
+                    assignments = ', '.join(f'{name} = ?' for name in names)
+                    cn.execute(
+                        f'update {table} set {assignments} where {pk} = ?',
+                        [patch[name] for name in names] + [secret_id],
+                    )
+
+            # Verify the combined policy before committing either table.
+            cn.row_factory = sqlite3.Row
+            row = cn.execute(self._LIFECYCLE_QUERY + ' where s.id = ?', (secret_id,)).fetchone()
+            validate_policy(dict(row))
 
     def _has_secret_updated_at(self, cn) -> bool:
         """Cached check for the presence of the migration v6 column,

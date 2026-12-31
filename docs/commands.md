@@ -108,6 +108,110 @@ all matching values in full.
 
 `-f FILTERSPEC` is still accepted for backward compatibility.
 
+## `seeqret track APP:ENV:KEY`
+
+Record an issuer deadline, a local replacement policy, or both. Run
+`seeqret upgrade` once on an existing vault. Use an exact, existing
+reference with all three parts filled in. Wildcards and lists are refused.
+
+```powershell
+seeqret track cimonitor:prod:GITLAB_PAT --provider gitlab-group --resource norsktest `
+    --token-id 12345 --expires 2027-01-12 --rotate-before 30d --owner bjorn
+
+seeqret track cimonitor:prod:DD_API_KEY --provider datadog-eu --no-expiry `
+    --issued-at 2026-09-01 --rotate-every 90d --owner bjorn
+```
+
+For the GitLab example, `--resource` names the group and `--token-id` is
+the issuer's identifier within it. Never pass a credential value. Both
+fields are encrypted in the local vault. Provider labels are `manual`
+(the default), `gitlab-group`, `gitlab-personal` and `datadog-eu`.
+Tracking is offline. No provider is contacted.
+
+- `--expires` records an expiry instant. A date means midnight UTC at
+  the start of that day. Include an offset for times, such as
+  `2027-01-12T12:00:00Z` or `2027-01-12T13:00:00+01:00`.
+- `--no-expiry` explicitly records that the credential never expires.
+  `--unknown-expiry` removes that assertion or a previously entered date.
+- `--rotate-before Nd` subtracts whole days from expiry. Without a lead
+  time the deadline is the expiry itself.
+- `--rotate-every Nd` adds a positive number of days to the last confirmed
+  `--rotated-at` date, falling back to `--issued-at`. The earlier deadline
+  wins when both rules apply. The vault modification time is never used.
+
+Run `track` again to correct a field. Omitted settings stay in place.
+For example, `seeqret track cimonitor:prod:GITLAB_PAT --owner alex --clear rotate-before`
+changes the owner and removes the lead time. Repeat `--clear` to remove
+several settings. See `track --help` for the list.
+
+A value replacement clears dates and the token ID. Confirm the new
+credential's details and record them again. Ownership, provider, resource
+and rotation rules remain available for review. Deleting the secret removes
+its tracking data. These settings stay out of exports and transfers.
+
+## `seeqret expiry [FILTERSPEC]`
+
+List local deadlines in order of next action, with undated entries last.
+This reads metadata only. It works offline without the vault's decryption key.
+The check column stays `unchecked` until provider checks are implemented.
+
+```bash
+seeqret expiry 'cimonitor:prod:*'
+seeqret expiry --within 30d --json --strict
+```
+
+`--within Nd` includes overdue entries and the exact cutoff instant.
+A credential is expired at its expiry instant. Without a window you see
+all matching entries. An unknown expiry, a lead time with no expiry or a
+missing interval baseline makes a tracked policy incomplete. A credential
+with explicit `never` and no rotation policy has no scheduled action.
+
+`--json` writes only the report to stdout. It contains `as_of`, `within_days`,
+`summary` and `entries`. Each entry includes the reference, owner, provider,
+revision, UTC dates, expiry kind and source, rotation intervals, `rotate_by`,
+`check`, `checked_at`, `status` and `reasons`. Summary counts cover every
+match before the time window. Compare `shown` with `total` and check
+`unknown` for missing deadlines, including untracked entries.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Report completed. With `--strict`, no tracked entry needs attention. |
+| 1 | `--strict` found expired, due, invalid or incomplete tracking, or a deadline inside the requested window. |
+| 2 | Invalid arguments. |
+| 3 | Cannot complete the operation, for example an unreadable vault. |
+
+Untracked entries alone never cause exit 1. An incomplete tracked entry can
+cause exit 1 even if it has no date to display in a filtered report.
+Expiry is advisory. It does not prevent normal reads or rotate a credential.
+
+### Daily reporting and optional Slack counts
+
+Have an existing scheduler run the offline report once a day under an
+authorized vault user. Set `SEEQRET` to the intended vault and capture stdout
+privately. For example, a daily cron entry for 08:00 could use
+
+```text
+0 8 * * * SEEQRET=/srv/.seeqret /opt/venv/bin/seeqret expiry --within 30d --json --strict
+```
+
+Route findings separately from scheduler failures. Alert on missing runs,
+stale `as_of` timestamps and exit codes 2 or 3. Keep issuer reminders enabled.
+
+To send aggregate counts, schedule a separate job after configuring
+`seeqret slack login` and `seeqret slack doctor`. Explicitly pass the ID
+of the approved private channel selected at login.
+
+```bash
+seeqret slack notify-expiry --channel C0123456789
+```
+
+This command uses Slack and needs the vault key. It sends only new counts
+for the most urgent threshold reached (30, 7 or 1 day before rotation),
+due dates, expiry and recovery. No secret values, references or owners
+are sent. Encrypted markers are stored locally after Slack confirms delivery.
+Run only one notifier at a time. An interruption between delivery and saving
+the marker can repeat an alert.
+
 ## `seeqret get FILTER`
 
 Print the value of a single secret.

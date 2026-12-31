@@ -1,6 +1,5 @@
 """Tests for migration v003 (slack-exchange schema)."""
 
-import os
 import sqlite3
 
 from click.testing import CliRunner
@@ -50,14 +49,16 @@ def test_slack_columns_added_to_users():
                 cn.close()
 
 
-def test_migrations_version_is_7():
+def test_migrations_version_is_8() -> None:
+    """A newly initialized vault has all migrations applied.
+    """
     runner = CliRunner(env=dict(TESTING='TRUE'))
     with runner.isolated_filesystem():
         _init_vault(runner)
         with seeqret_dir():
             cn = sqlite3.connect('seeqrets.db')
             try:
-                assert current_version(cn) == 7
+                assert current_version(cn) == 8
             finally:
                 cn.close()
 
