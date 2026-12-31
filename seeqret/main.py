@@ -5,6 +5,7 @@ from pathlib import Path
 
 import click
 from click import Context
+from rich.text import Text
 
 from . import __version__
 from .storage.sqlite_storage import SqliteStorage
@@ -17,7 +18,7 @@ from .seeqret_add import add_user
 from .run_utils import (
     seeqret_dir, is_initialized, current_user, qualified_user,
 )
-from .console_utils import as_table, dochelp
+from .console_utils import abbreviate_secret, as_table, dochelp
 from .fileutils import is_writable, read_binary_file
 from .filterspec import FilterSpec
 from .models import Secret
@@ -179,12 +180,16 @@ def upgrade():
 @click.option('-f', '--filter', default='', show_default=False,
               help='filterspec (see https://thebjorn.github.io/seeqret/filter-strings/)')
 @click.option('--env', 'env_format', is_flag=True,
-              help='output the secrets in .env file format')
-def list(filterspec, filter, env_format):
+              help='Print full values in .env file format.')
+def list(filterspec: str, filter: str, env_format: bool) -> None:
     """List the contents of the vault
 
     Optionally provide a FILTERSPEC to filter secrets (e.g. yerbu:prod:).
     The -f flag is still supported for backward compatibility.
+
+    The table shows the first and last 4 characters of each value.
+    Values shorter than 16 characters appear as ... instead.
+    Use seeqret get or seeqret list --env to see full values.
     """
     effective_filter = filter or filterspec or '*'
     with seeqret_dir():
@@ -199,7 +204,10 @@ def list(filterspec, filter, env_format):
         if env_format:
             click.echo(SERIALIZERS['env']().dumps(secrets, False))
         else:
-            as_table("App,Env,Key,Value,Type", secrets)
+            as_table("App,Env,Key,Value,Type", [
+                [s.app, s.env, s.key, Text(abbreviate_secret(s.value)), s.type]
+                for s in secrets
+            ])
 
 
 @cli.command()

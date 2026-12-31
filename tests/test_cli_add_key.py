@@ -53,23 +53,12 @@ def test_add_key():
         assert result.exit_code == 0
         assert result.output == 'BAR2\n'
 
-        result = runner.invoke(list, ['-f::FO*,BA*'])
-        if result.exit_code != 0: print_result(result)
-        assert result.exit_code == 0
-        assert 'BAR' in result.output
-        assert 'BAR2' in result.output
-
-        result = runner.invoke(list, ['-f::FOO,BAZ'])
-        if result.exit_code != 0: print_result(result)
-        assert result.exit_code == 0
-        assert 'BAR' in result.output
-        assert 'BAR2' in result.output
-
-        result = runner.invoke(list, ['-f::F*,BAZ'])
-        if result.exit_code != 0: print_result(result)
-        assert result.exit_code == 0
-        assert 'BAR' in result.output
-        assert 'BAR2' in result.output
+        for filterspec in ('::FO*,BA*', '::FOO,BAZ', '::F*,BAZ'):
+            result = runner.invoke(list, [f'-f{filterspec}'])
+            assert result.exit_code == 0, result.output
+            assert 'FOO' in result.output
+            assert 'BAZ' in result.output
+            assert 'BAR' not in result.output
 
         with seeqret_dir():
             assert get_secret('BAZ', 'myapp', 'dev').value == 'BAR2'

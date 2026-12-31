@@ -3,6 +3,12 @@
 API changes to seeqret. Use this to synchronize with
 [jseeqret](https://github.com/thebjorn/jseeqret).
 
+## Unreleased
+
+- `seeqret list` abbreviates values to their first and last 4 characters
+  (`4bfe...4abe`). Values shorter than 16 characters are shown as `...`.
+  `seeqret list --env` and `seeqret get` still print full values.
+
 ## 2.0.6
 
 - `seeqret push vercel` and `seeqret verify vercel` accept
