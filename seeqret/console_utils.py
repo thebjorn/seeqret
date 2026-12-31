@@ -11,6 +11,18 @@ def dochelp(cls) -> str:
     return doc.splitlines()[0].strip()
 
 
+def abbreviate_secret(value: str | int) -> str:
+    """Return only the first and last 4 characters of ``value``.
+
+       Values shorter than 16 characters are hidden completely (``...``),
+       since the visible characters would be more than half the secret.
+    """
+    text = str(value)
+    if len(text) < 16:
+        return '...'
+    return f'{text[:4]}...{text[-4:]}'
+
+
 def as_table(headers: str | list, rows, numbered=True):
     """Output ``rows`` as a table with ``headers``.
     """

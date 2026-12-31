@@ -101,6 +101,11 @@ $❱ seeqret list myapp:prod:
 $❱ seeqret list ":dev:POSTGRES_*" --env     # .env file format
 ```
 
+The table shows the first and last 4 characters of each value
+(`4bfe...4abe`). Values shorter than 16 characters appear as `...`.
+Use `seeqret get` to see one full value or `seeqret list --env` to print
+all matching values in full.
+
 `-f FILTERSPEC` is still accepted for backward compatibility.
 
 ## `seeqret get FILTER`
