@@ -5,6 +5,16 @@ API changes to seeqret. Use this to synchronize with
 
 ## Unreleased
 
+- `seeqret track` records local policy and `seeqret expiry` reports deadlines
+  offline. `seeqret slack notify-expiry --channel ID` sends opt-in counts.
+- Migration 008 adds nullable UTC ISO 8601 TEXT columns `expires_at` and
+  `rotated_at` to `secrets` and local policy in `secret_lifecycle` by secret ID.
+  A null expiry starts as unknown. Replacing ciphertext clears observations
+  and changes the revision via SQLite triggers, including for older clients.
+  Ordinary edits never establish a rotation date. Existing vaults can still
+  be read and need `seeqret upgrade` before tracking. Transfer formats are
+  unchanged. See [migration 008](seeqret/migrations/db_v_008.py) and
+  [the compatibility tests](tests/test_migration_v008.py) for jseeqret.
 - `seeqret list` abbreviates values to their first and last 4 characters
   (`4bfe...4abe`). Values shorter than 16 characters are shown as `...`.
   `seeqret list --env` and `seeqret get` still print full values.

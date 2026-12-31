@@ -1,7 +1,8 @@
 # Secret expiry, validity checks and rotation
 
-**Status** Proposed implementation for Python seeqret. The `track`, `expiry`,
-`check` and `rotate` commands below describe the planned interface.
+**Status** Phase 1 implements local `track` and `expiry` commands and optional
+Slack counts. See the [command reference](../../docs/commands.md) for usage.
+Provider checks and rotation remain proposals.
 
 **Start with the offline expiry report.** An operator should be able to answer
 "Which production credentials need attention this month, and who owns them?"
@@ -33,16 +34,16 @@ from the sender of an import.
 
 ### First pull request
 
-- [ ] Add a pure deadline calculator in `seeqret/lifecycle/deadlines.py` with an
+- [x] Add a pure deadline calculator in `seeqret/lifecycle/deadlines.py` with an
   injected UTC clock. Cover the boundary cases below before wiring up SQLite.
-- [ ] Add the migration and metadata-only storage methods described below.
+- [x] Add the migration and metadata-only storage methods described below.
   Register the commands from `seeqret/cli_group_lifecycle.py` in
   [main.py](../../seeqret/main.py).
-- [ ] Implement `track` for one existing, fully qualified reference and
+- [x] Implement `track` for one existing, fully qualified reference and
   `expiry` for a [filter](../../docs/filter-strings.md). Reuse `FilterSpec`
   for reads. Reject empty components, patterns, lists and ambiguous matches
   on writes. Use exact SQL equality for mutations.
-- [ ] Add CLI examples to [the command reference](../../docs/commands.md)
+- [x] Add CLI examples to [the command reference](../../docs/commands.md)
   and record the schema change in [CHANGES.md](../../CHANGES.md). Keep the
   behavior of `seeqret.get()`, `get`, `list` and `env` unchanged.
 
@@ -93,16 +94,17 @@ cimonitor:prod:CRON_SECRET   unknown       unknown      unchecked   -
 ### Storage and compatibility
 
 Python and [jseeqret](https://github.com/thebjorn/jseeqret) share SQLite.
-Both checkouts currently end at migration 007. Coordinate the next free number,
-column types, timestamp encoding, triggers and fixtures with the JavaScript
-maintainer. Its [expiry plan](https://github.com/thebjorn/jseeqret/blob/master/documentation/auto-rotation/plan.md)
+Python uses migration 008 after the shared version 007. The JavaScript
+client at `6821217` reads and writes the upgraded vault. Its
+[expiry plan](https://github.com/thebjorn/jseeqret/blob/master/documentation/auto-rotation/plan.md)
 and [rotation plan](https://github.com/thebjorn/jseeqret/blob/master/documentation/rotation/plan.md)
-are design proposals. Use their field names and agree on two details first.
-A null deadline starts as unknown, and an ordinary edit does not prove a
-provider rotation took place.
+remain proposals. A JS migration must mirror
+[008](../../seeqret/migrations/db_v_008.py), including the triggers and UTC
+encoding. A null deadline starts as unknown. Ordinary edits invalidate
+observations and never establish a provider rotation date.
 
-1. Propose `db_v_008.py` in [migrations](../../seeqret/migrations/) and
-   register it in [initialize_database.py](../../seeqret/migrations/initialize_database.py).
+1. Register [migration 008](../../seeqret/migrations/db_v_008.py) in
+   [initialize_database.py](../../seeqret/migrations/initialize_database.py).
    Add nullable `expires_at` and `rotated_at` text columns to `secrets`.
    Keep migration idempotent. Existing vaults start untracked. Keep legacy
    reads working and direct lifecycle writes to `seeqret upgrade` if needed.
@@ -132,8 +134,8 @@ provider rotation took place.
 
 **Deletion safeguards.** [PR #31](https://github.com/thebjorn/seeqret/pull/31)
 fixed `rm key` so it rejects blank filters, honors cancellation and omits
-values from the preview. Extend the [isolated vault tests](../../tests/test_cli_rm_key.py)
-to verify that cancellation preserves lifecycle metadata and confirmed
+values from the preview. The [isolated vault tests](../../tests/test_cli_rm_key.py)
+verify that cancellation preserves lifecycle metadata and confirmed
 deletion removes it only for the matching secrets.
 
 ### Scheduled reporting
@@ -144,8 +146,8 @@ deletion removes it only for the matching secrets.
 - [ ] Keep [GitLab's expiry emails](https://docs.gitlab.com/user/group/settings/group_access_tokens/#access-token-expiration)
   as a fallback. Direct group Owners receive them 60, 30 and 7 days before
   expiry. The person responsible for a deployment may be someone else.
-- [ ] Start with a local report. Add opt-in delivery to an approved Slack
-  destination or Datadog aggregate counts. Notify on threshold crossings
+- [x] Start with a local report. Use `slack notify-expiry` for opt-in
+  aggregate counts in an approved private channel. Notify on threshold crossings
   (suggested 30, 7 and 1 days), expiry and recovery. Deduplicate by vault,
   reference, revision, deadline and threshold. Advance the notification
   marker only after successful delivery. Limit external detail to what
