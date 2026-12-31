@@ -1,0 +1,5 @@
+# rainbow-fmt configuration: https://rainbow-fmt.dev/configuration/
+# Options set here override the preset's; `rainbow-fmt options FILE` shows
+# the value of every option for a file, and where it comes from.
+
+preset: "rainbow:styleguide"
