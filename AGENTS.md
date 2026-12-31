@@ -1,102 +1,73 @@
 # AGENTS.md
 
-This file provides guidance to AI agents when working with code in this repository.
-Consult CLAUDE.md/GEMINI.md for agent-specific instructions.
+Seeqret is a Python CLI and library for storing and transferring code secrets
+(passwords, API keys). Secrets live encrypted in a SQLite vault, protected by
+an encrypted folder on Windows and restrictive file permissions on Linux.
 
-## Project Overview
+## Commands
 
-Seeqret is a Python CLI tool and library for securely storing and transferring code secrets (passwords, API keys, etc.). Secrets are stored encrypted in a SQLite database with platform-specific protections (encrypted folders on Windows, 0600 permissions on Linux).
-
-## virtual Environments
-
-Make sure to always use the seeqret311 virtual environment for development and testing.
-
-## Build and Development Commands
+Use the `seeqret314` virtual environment (Python 3.14) for development and
+testing.
 
 ```bash
-# Install dependencies
-pip install -r requirements.txt
-pip install -e .
+pip install -r requirements.txt     # dev tools
+pip install -e .                    # also needed: runtime deps are in setup.py
 
-# Run all tests with coverage
-pytest -vv --cov=seeqret --cov-report=xml tests/
-
-# Run a single test file
-pytest tests/test_cli.py -v
-
-# Run a specific test
+pytest tests/
 pytest tests/test_cli.py::test_function_name -v
-
-# Lint
 flake8 --max-line-length 100 seeqret/
 ```
 
+Run both `pytest` and `flake8` before committing; CI fails on either. CI tests
+on Linux with Python 3.12 to 3.15, so avoid syntax newer than 3.12 and keep
+Windows-only code behind platform checks.
+
 ## Architecture
 
-### Core Components
+- `seeqret/main.py`: Click entry point. Larger command groups live in
+  `seeqret/cli_group_*.py`; `cli_remote_ssh.py` builds the push, verify and
+  pull commands for registered ssh remotes.
+- `seeqret/storage/`: `SqliteStorage` does the database work. `get_secret.py`
+  backs the public `seeqret.get()`.
+- `seeqret/seeqrypt/`: `aes_fernet.py` encrypts values at rest,
+  `nacl_backend.py` encrypts transfers between users.
+- `seeqret/models/`: `Secret.value` decrypts on read and encrypts on write.
+- `seeqret/serializers/`: export formats, registered with `@serializer`. A new
+  one must also be imported in `serializers/__init__.py`.
+- `seeqret/slack/`: Slack transport for `seeqret send` and `seeqret receive`.
+- `documentation/`: design plans, which may describe unbuilt features.
+  `docs/` is the published user documentation.
 
-- **CLI entry point**: `seeqret/main.py` - Click-based CLI with commands organized into groups (`add`, `rm`, `edit`, `server`)
-- **Storage layer**: `seeqret/storage/` - SQLite-backed storage with encrypted values
-  - `SqliteStorage` class handles all database operations
-  - Secrets are stored encrypted using Fernet (AES) symmetric encryption
-- **Encryption**: `seeqret/seeqrypt/`
-  - `aes_fernet.py` - Symmetric encryption for local storage
-  - `nacl_backend.py` - Asymmetric encryption (NaCl/libsodium) for secure transfer between users
-- **Models**: `seeqret/models/`
-  - `Secret` - Encrypts/decrypts values on access via property
-  - `User` - Stores username, email, and public key
+The vault directory comes from the `SEEQRET` environment variable (on Linux it
+defaults to `/srv/.seeqret`). Wrap vault access in `with seeqret_dir():`, which
+changes the working directory to the vault.
 
-### Key Patterns
+Secrets are selected with `app:env:key` filters that accept globs. See
+`docs/filter-strings.md`.
 
-**Filter Strings**: Secrets are queried using filter strings with format `app:env:key`, supporting glob patterns:
-- `:dev:POSTGRES_*` - All keys starting with POSTGRES_ in dev environment
-- `myapp::` - All secrets for myapp across all environments
-- `*` matches anything, `?` matches single character
+## Compatibility with jseeqret
 
-**Serializers** (`seeqret/serializers/`): Multiple output formats for exporting secrets:
-- `json-crypt` - Encrypted JSON for secure transfer
-- `command` - Single-line command for chat/terminal sharing
-- `env` - .env file format
+[jseeqret](https://github.com/thebjorn/jseeqret) is the JavaScript port and
+shares the vault database and exchange formats. Schema, serializer and Slack
+format changes must be mirrored there.
 
-**Environment**: The vault location is set via `SEEQRET` environment variable. The `seeqret_dir()` context manager handles changing to the vault directory.
-
-### Database
-
-SQLite database (`seeqrets.db`) with tables:
-- `users` - username, email, pubkey
-- `secrets` - app, env, key, value (encrypted), type
-
-Migrations in `seeqret/migrations/`.
-
-## API Usage
-
-```python
-import seeqret
-# Fetch at point of use, not in settings files
-password = seeqret.get("myapp:prod:db_password")
-password = seeqret.get("db_password", app="myapp", env="prod")  # same
-```
-
-`get()` returns the decrypted value and must match exactly one secret:
-it raises `seeqret.SecretNotFound` (no match), `seeqret.AmbiguousSecret`
-(several matches) or `ValueError` (malformed `app:env:key` reference).
-See `docs/python-api.md`.
+- Record user-visible and API changes in `CHANGES.md`, which is used to sync
+  the two projects.
+- To change the schema, add `seeqret/migrations/db_v_NNN.py` and call it from
+  `initialize_database.py`.
+- Use single quotes for string literals in SQL. SQLite may read a
+  double-quoted literal as a column name.
 
 ## Testing
 
-Tests use Click's `CliRunner` for CLI testing. Test utilities in `tests/clirunner_utils.py`. The `SEEQRET` environment variable is mocked to point to test vault directories.
+CLI tests use Click's `CliRunner(env=dict(TESTING="TRUE"))` and invoke `init`
+to create a vault in a temporary directory.
+`TESTING=TRUE` skips Windows security hardening and stops `init` from
+overwriting the developer's real `SEEQRET` setting. `tests/test_cli_rm_key.py`
+is a short example.
 
-## Style Guide
-- Follow PEP 8 for Python code.
-- Use type hints for all functions and methods.
-- Docstrings for all public functions/classes using format in STYLEGUIDE.md.
-- STYLEGUIDE.md has more details and overrides PEP8 where necessary.
+## Style
 
-
-**IMPORTANT** always run `pytest` and `flake8` before committing code.
-
-**IMPORTANT** always run 
-```shell
-flake8 --max-line-length=100 seeqret
-```
-before pushing code, otherwise the CI/CD pipeline will fail.
+Follow `STYLEGUIDE.md`, which overrides PEP 8. Also add type hints to functions
+and methods. When commands or the Python API change, update
+`docs/commands.md` or `docs/python-api.md`.
