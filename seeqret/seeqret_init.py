@@ -18,7 +18,7 @@ from seeqret.storage.sqlite_storage import SqliteStorage
 from .seeqrypt.utils import generate_symetric_key
 
 from .fileutils import is_encrypted, attrib_cmd, write_binary_file
-from .run_utils import run, seeqret_dir, cd, hostname
+from .run_utils import run, VaultNotFound, cd, hostname
 
 DRIVE_TYPES = {
     0: 'Drive Unknown',
@@ -158,13 +158,17 @@ def create_user_keys(vault_dir, user, pubkey=None, key=None):
 
 
 # seeqret upgrade
-def upgrade_db():
-    with seeqret_dir():
-        storage = SqliteStorage()
-        admin = storage.fetch_admin()
-        if not admin:
-            return False
-        init_db(os.environ['SEEQRET'], admin.username, admin.email)
+def upgrade_db() -> None:
+    """Resolve the vault before any migration changes the working directory.
+    """
+    storage = SqliteStorage()
+    path = storage.storage_location()
+    if not os.path.isfile(path):
+        raise VaultNotFound('No vault to upgrade. Check SEEQRET.')
+    admin = storage.fetch_admin()
+    if not admin:
+        raise click.ClickException('Cannot upgrade a vault without an owner.')
+    init_db(os.path.dirname(path), admin.username, admin.email)
 
 
 def setup_vault(vault_dir, user, type='client'):

@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import sqlite3
 from pathlib import Path
 
 import click
@@ -16,7 +17,7 @@ from .seeqret_transfer import (
 from .seeqret_init import secrets_init, upgrade_db
 from .seeqret_add import add_user
 from .run_utils import (
-    seeqret_dir, is_initialized, current_user, qualified_user,
+    seeqret_dir, is_initialized, current_user, qualified_user, VaultNotFound,
 )
 from .console_utils import abbreviate_secret, as_table, dochelp
 from .fileutils import is_writable, read_binary_file
@@ -26,6 +27,7 @@ from .serializers.serializer import SERIALIZERS
 from .serializers.self_decrypting_html import (
     to_self_decrypting_html, default_backup_filename,
 )
+from .cli_group_lifecycle import LifecycleError, expiry, track
 from .cli_group_rm import key as rm_key, user as rm_user
 from .cli_group_add import key as add_key, text as add_text
 from .cli_group_server import init as server_init
@@ -114,13 +116,10 @@ def fetch_self(storage):
             or storage.fetch_user(current_user()))
 
 
-def validate_current_user():
-    with seeqret_dir():
-        storage = SqliteStorage()
-        if not fetch_self(storage):
-            click.secho("You are not a valid user of this vault", fg='red')
-            return False
-    return True
+def validate_current_user() -> bool:
+    """Check the vault from the caller's directory, including relative SEEQRET paths.
+    """
+    return fetch_self(SqliteStorage()) is not None
 
 
 @click.group(context_settings=CONTEXT_SETTINGS)
@@ -133,9 +132,22 @@ def cli(ctx, log):
         "seeqrets_dir": os.environ.get("SEEQRETS"),
         "curdir": os.getcwd(),
     }
-    if is_initialized():
-        if not validate_current_user():
-            ctx.fail("You are not a valid user of this vault")
+    if ctx.invoked_subcommand in ('track', 'expiry'):
+        # Read-only validation also covers the default Unix vault. A missing
+        # vault is handled by the command so help and usage still work.
+        try:
+            if Path(SqliteStorage().storage_location()).is_file() and not validate_current_user():
+                raise LifecycleError('You are not a valid user of this vault.')
+        except VaultNotFound:
+            pass
+        except (OSError, sqlite3.Error) as exc:
+            raise LifecycleError('Could not read the vault.') from exc
+    elif is_initialized() and not validate_current_user():
+        ctx.fail("You are not a valid user of this vault")
+
+
+cli.add_command(track)
+cli.add_command(expiry)
 
 
 @cli.command()
@@ -168,11 +180,10 @@ def info(dump):
 
 
 @cli.command()
-def upgrade():
-    """Upgrade the database to the latest version
+def upgrade() -> None:
+    """Upgrade the database to the latest version.
     """
-    with seeqret_dir():
-        upgrade_db()
+    upgrade_db()
 
 
 @cli.command()
