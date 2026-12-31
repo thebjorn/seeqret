@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 
 import requests
@@ -33,11 +34,16 @@ class SlackClient:
        for transport-level failures) on errors.
     """
 
-    def __init__(self, token: str):
+    def __init__(self, token: str, *, quiet: bool = False) -> None:
         if not token:
             raise ValueError('SlackClient: missing OAuth token')
         self.token = token
-        self.web = WebClient(token=token)
+        # Scheduled alerts must not log raw Slack responses, even on errors.
+        logger = None
+        if quiet:
+            logger = logging.Logger(__name__)
+            logger.disabled = True
+        self.web = WebClient(token=token, logger=logger)
 
     # ---- auth / workspace ----
 
@@ -210,6 +216,21 @@ class SlackClient:
         self.web.files_delete(file=file_id)
 
     # ---- messaging ----
+
+    def post_private_message(self, *, channel_id: str, text: str) -> None:
+        """Check the channel is still private and require a confirmed post.
+        """
+        info = self.web.conversations_info(channel=channel_id)
+        channel = info.get('channel') or {}
+        if (not info.get('ok') or channel.get('id') != channel_id
+                or not channel.get('is_private') or not channel.get('is_member')
+                or channel.get('is_archived') or channel.get('is_im')
+                or channel.get('is_mpim')):
+            raise RuntimeError('Private channel unavailable.')
+        result = self.web.chat_postMessage(channel=channel_id, text=text)
+        if (not result.get('ok') or result.get('channel') != channel_id
+                or not result.get('ts')):
+            raise RuntimeError('Slack delivery not confirmed.')
 
     def post_thread_reply(self, *, channel_id: str, thread_ts: str,
                           text: str) -> dict:

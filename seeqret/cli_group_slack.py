@@ -11,6 +11,7 @@ import json
 import sys
 import time
 import webbrowser
+from datetime import datetime, timezone
 
 import click
 
@@ -30,6 +31,7 @@ from .slack.config import (
     slack_config_set,
     slack_config_snapshot,
 )
+from .slack.expiry import notify_expiry
 from .slack.identity import (
     bind_slack_handle,
     compute_fingerprint,
@@ -175,6 +177,32 @@ def slack_logout():
         storage = SqliteStorage()
         slack_config_clear_all(storage)
         click.echo('Slack configuration cleared.')
+
+
+@slack.command('notify-expiry')
+@click.option('--channel', required=True, metavar='ID',
+              help='ID of the private channel selected at Slack login.')
+def slack_notify_expiry(channel: str) -> None:
+    """Send only counts of new deadline alerts and recoveries.
+    """
+    storage = SqliteStorage()
+    try:
+        snap = slack_config_snapshot(storage)
+        problems = _preflight_slack_cfg(snap)
+    except Exception:
+        raise click.ClickException('Cannot read Slack configuration.') from None
+    if problems:
+        raise click.ClickException('Slack transport not ready. ' + '. '.join(problems))
+    if channel != snap['channel_id']:
+        raise click.ClickException('Use the private channel selected at Slack login.')
+
+    try:
+        client = SlackClient(snap['user_token'], quiet=True)
+        sent = notify_expiry(storage, client, channel, datetime.now(timezone.utc))
+    except Exception:
+        # Neither provider responses nor vault metadata belong in diagnostics.
+        raise click.ClickException('Could not complete Slack expiry notification.') from None
+    click.echo('Slack expiry counts sent.' if sent else 'No new expiry alerts.')
 
 
 @slack.command('status')
