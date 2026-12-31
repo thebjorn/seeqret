@@ -15,6 +15,7 @@ from seeqret.models import Secret
 from seeqret.run_utils import current_user
 from seeqret.slack import client
 from seeqret.slack.config import SLACK_KEYS, slack_config_set
+from seeqret.slack.expiry import notify_expiry
 from seeqret.storage.sqlite_storage import SqliteStorage
 
 
@@ -101,6 +102,20 @@ def test_changed_revision_or_deadline(web: Mock) -> None:
     web.chat_postMessage.assert_called_once_with(
         channel='C1', text='Seeqret deadline update (2 expired).',
     )
+
+
+def test_skip_untracked_and_invalid(web: Mock) -> None:
+    """Bad or missing observations must not result in alerts or recoveries.
+    """
+    storage = SqliteStorage()
+    with storage.connection() as cn:
+        cn.execute('delete from secret_lifecycle where secret_id = 1')
+        cn.execute("update secrets set expires_at = 'bad-date' where id = 2")
+    sent = notify_expiry(storage, client.SlackClient('test'), 'C1', parse_instant('2027-03-03'))
+    assert not sent
+    web.conversations_info.assert_not_called()
+    web.chat_postMessage.assert_not_called()
+    assert storage.kv_get('slack.expiry_markers') is None
 
 
 def test_guard_channel_and_preflight(web: Mock) -> None:

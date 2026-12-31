@@ -20,13 +20,12 @@ REF = 'app:prod:GITLAB_PAT'
 
 @pytest.fixture
 def runner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> CliRunner:
-    """Use a fixed clock and deny network access and decryption.
+    """Deny network access and decryption throughout CLI execution.
     """
     def forbidden(*args, **kwargs) -> None:
         pytest.fail('Unexpected decryption or network access.')
 
     monkeypatch.setenv('SEEQRET', str(tmp_path / 'seeqret'))
-    monkeypatch.setattr(cli_group_lifecycle, '_now', lambda: parse_instant('2026-12-31'))
     monkeypatch.setattr(socket.socket, 'connect', forbidden)
     monkeypatch.setattr(Fernet, 'decrypt', forbidden)
     runner = CliRunner(env={'TESTING': 'TRUE'})
@@ -40,6 +39,13 @@ def runner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> CliRunner:
     return runner
 
 
+@pytest.fixture
+def fixed_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Freeze the UTC clock where the expected status depends on the date.
+    """
+    monkeypatch.setattr(cli_group_lifecycle, '_now', lambda: parse_instant('2026-12-31'))
+
+
 def _report(runner: CliRunner, *args: str, code: int = 0) -> dict:
     result = runner.invoke(cli, ['expiry', '--json', *args])
     assert result.exit_code == code, result.output
@@ -47,6 +53,7 @@ def _report(runner: CliRunner, *args: str, code: int = 0) -> dict:
     return json.loads(result.stdout)
 
 
+@pytest.mark.usefixtures('fixed_clock')
 def test_report(runner: CliRunner, tmp_path: Path) -> None:
     """The plan's examples work with no secret decryption or network calls.
     """
@@ -83,6 +90,7 @@ def test_report(runner: CliRunner, tmp_path: Path) -> None:
     assert _report(runner, ':dev:', '--strict')['entries'] == []
 
 
+@pytest.mark.usefixtures('fixed_clock')
 def test_corrections(runner: CliRunner) -> None:
     """A partial update preserves the baseline, policy and owner unless cleared.
     """
@@ -91,6 +99,8 @@ def test_corrections(runner: CliRunner) -> None:
         assert result.exit_code == 0, result.output
 
     track('--owner', 'alex', '--rotate-every', '30d', '--no-expiry')
+    result = runner.invoke(cli, ['expiry', REF])
+    assert 'incomplete (missing baseline)' in result.stdout
     report = _report(runner, REF, '--strict', '--within', '0d', code=1)
     assert report['entries'] == [] and report['summary']['incomplete'] == 1
     track('--rotated-at', '2026-12-31T01:00:00+01:00')
@@ -144,6 +154,40 @@ def test_invalid_metadata(runner: CliRunner) -> None:
     assert result.exit_code == 0 and 'invalid' in result.output
 
 
+def test_unreadable_reference(runner: CliRunner) -> None:
+    """A reference that cannot be filtered makes the whole report unreliable.
+    """
+    with SqliteStorage().connection() as cn:
+        cn.execute('update secrets set key = ? where key = ?', (b'bad-key', 'GITLAB_PAT'))
+    result = runner.invoke(cli, ['expiry', '--json'])
+    assert result.exit_code == 3
+    assert not result.stdout and 'bad-key' not in result.stderr
+
+
+def test_no_vault(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Help works without configuration and upgrade never creates a vault.
+    """
+    monkeypatch.delenv('SEEQRET', raising=False)
+    monkeypatch.setenv('CI', 'true')
+    runner = CliRunner()
+    assert runner.invoke(cli, ['expiry', '--help']).exit_code == 0
+    result = runner.invoke(cli, ['expiry', '--json'])
+    assert result.exit_code == 3 and not result.stdout
+    monkeypatch.setenv('SEEQRET', str(tmp_path))
+    result = runner.invoke(cli, ['upgrade'])
+    assert result.exit_code == 1 and 'No vault to upgrade' in result.stderr
+    assert not (tmp_path / 'seeqrets.db').exists()
+
+
+def test_upgrade_requires_owner(runner: CliRunner) -> None:
+    """A valid non-owner cannot upgrade a vault missing its owner row.
+    """
+    with SqliteStorage().connection() as cn:
+        cn.execute('update users set id = 2 where id = 1')
+    result = runner.invoke(cli, ['upgrade'])
+    assert result.exit_code == 1 and 'without an owner' in result.stderr
+
+
 def test_upgrade_relative_vault(runner: CliRunner, tmp_path: Path,
                                 monkeypatch: pytest.MonkeyPatch) -> None:
     """Read a v007 vault before upgrading it, then track without a key file.
@@ -184,6 +228,8 @@ def test_vault_errors(runner: CliRunner, tmp_path: Path, monkeypatch: pytest.Mon
     assert _report(runner, '--strict')['summary']['untracked'] == 3
     with SqliteStorage().connection() as cn:
         cn.execute('delete from users')
+    result = runner.invoke(cli, ['list'])
+    assert result.exit_code == 2 and 'not a valid user' in result.stderr
     for state in ('unauthorized', 'missing', 'unreadable'):
         if state == 'missing':
             monkeypatch.setenv('SEEQRET', str(tmp_path))
