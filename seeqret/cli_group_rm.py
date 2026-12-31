@@ -15,24 +15,26 @@ logger = logging.getLogger(__name__)
 @click.command()
 @click.pass_context
 @click.argument('filter')
-def key(ctx, filter):
+def key(ctx: click.Context, filter: str) -> None:
     """Remove a secret from the vault specified by FILTER.
     """
+    if not filter.strip():
+        ctx.fail('FILTER cannot be empty.')
+
     with seeqret_dir():
         storage = SqliteStorage()
-        spec = FilterSpec(filter)
+        filters = FilterSpec(filter).to_filterdict()
         logger.debug('remove_secrets: %s', filter)
-        if not filter:
-            click.secho("ERROR: can't remove all secrets", fg='red')
-        secrets = storage.fetch_secrets(**spec.to_filterdict())
-        as_table('app,env,key,value,type', secrets)
-        if click.confirm('Delete secrets?'):
-            print("DELETING SECRETS", [s.key for s in secrets])
-        else:
+        secrets = storage.fetch_secrets(**filters)
+        as_table('app,env,key,type', [
+            [s.app, s.env, s.key, s.type] for s in secrets
+        ])
+        if not click.confirm('Delete secrets?'):
             print("Aborting delete.")
+            return
 
-        storage.remove_secrets(**spec.to_filterdict())
-
+        print("DELETING SECRETS", [s.key for s in secrets])
+        storage.remove_secrets(**filters)
         click.secho("secrets deleted.", fg='green')
 
 
