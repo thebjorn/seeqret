@@ -529,6 +529,10 @@ def test_pull_remote_existing_needs_force():
         _init_vault(runner)
         _add_server(runner)
         _add_secret(runner, 'FOO', 'old')
+        storage = SqliteStorage()
+        storage.track_secret('myapp', 'prod', 'FOO', rotate_every_days=90,
+                             issued_at='2026-01-01T00:00:00Z')
+        before = storage.fetch_lifecycle()
 
         ok = MagicMock(returncode=0, stdout='new', stderr='')
         with patch('subprocess.run', return_value=ok) as mock_run:
@@ -538,6 +542,7 @@ def test_pull_remote_existing_needs_force():
             assert result.exit_code != 0
             assert '--force' in result.output
             mock_run.assert_not_called()
+            assert storage.fetch_lifecycle() == before
 
             result = runner.invoke(pull_group, [
                 'myserver', 'FOO', '--app=myapp', '--env=prod', '--force',
@@ -545,6 +550,9 @@ def test_pull_remote_existing_needs_force():
             assert result.exit_code == 0
 
         assert _vault_value('myapp', 'prod', 'FOO') == 'new'
+        row, = storage.fetch_lifecycle()
+        assert row['issued_at'] is None
+        assert row['rotate_every_days'] == 90
 
 
 def test_pull_remote_without_get_cmd():

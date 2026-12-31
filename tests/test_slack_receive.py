@@ -317,9 +317,11 @@ def test_receive_updates_existing_secret(monkeypatch):
             storage.add_secret(Secret(app='myapp', env='prod',
                                       key='DB_PASS',
                                       plaintext_value='old-value'))
+            storage.track_secret('myapp', 'prod', 'DB_PASS', owner='bob',
+                                 issued_at='2026-01-01T00:00:00Z')
             _alice_sends(ws, alice, alice_sk, admin, [
                 dict(app='myapp', env='prod', key='DB_PASS',
-                     plaintext_value='new-value'),
+                     plaintext_value='new-value', updated_at=1234),
             ])
 
         result = runner.invoke(receive, ['--via', 'slack'])
@@ -330,6 +332,10 @@ def test_receive_updates_existing_secret(monkeypatch):
             rows = storage.fetch_secrets(app='myapp', env='prod',
                                          key='DB_PASS')
             assert rows[0].value == 'new-value'
+            assert rows[0].updated_at == 1234
+            row, = storage.fetch_lifecycle()
+            assert row['issued_at'] is None
+            assert row['owner'] == 'bob'
 
 
 def test_receive_rejects_unknown_sender(monkeypatch):
